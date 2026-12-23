@@ -3,5 +3,8 @@
   "name": "proxy-subscription-formatter",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
+  "rules": [
+    { "type": "Text", "globs": ["**/*.ini"], "fallthrough": true }
+  ],
   "keep_vars": true
 }

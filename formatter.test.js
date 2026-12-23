@@ -155,24 +155,86 @@ rules: [MATCH,OLD]`;
   assert.equal(c.proxies[1]["reality-opts"]["short-id"], "00012345");
   assert.equal(c.proxies[1].name, "JPN🇯🇵2");
   assert.ok(!JSON.stringify(c).includes("OLD"));
-  assert.equal(c.rules.length, 21);
-  assert.equal(Object.keys(c["rule-providers"]).length, 18);
-  const ini = readFileSync(new URL("./config.ini", import.meta.url), "utf8");
-  const urls = [...ini.matchAll(/^ruleset=[A-Z]+,(https:\/\/\S+)/gm)].map(match => match[1]);
-  assert.deepEqual(Object.values(c["rule-providers"]).map(p => p.url), urls);
-  for (const [name, provider] of Object.entries(c["rule-providers"])) {
-    assert.ok(provider.url.startsWith("https://github.mirror.yanty.top/https://raw.githubusercontent.com/"));
-    assert.ok(provider.url.endsWith("/" + name + ".list"));
-    assert.equal(c.rules.filter(rule => rule.startsWith("RULE-SET," + name + ",")).length, 1);
-  }
   assert.deepEqual(group(c, "Auto"), {
     name: "Auto", type: "url-test", hidden: true, proxies: ["JPN🇯🇵1", "JPN🇯🇵2"],
     url: "http://www.gstatic.com/generate_204", interval: 300, timeout: 5000, tolerance: 100
   });
-  assert.equal(c.rules[0], "RULE-SET,BanAD,REJECT");
-  assert.equal(c.rules[5], "RULE-SET,Direct,DIRECT");
-  assert.deepEqual(c.rules.slice(14,16), ["GEOIP,CN,DIRECT,no-resolve", "GEOIP,LAN,DIRECT,no-resolve"]);
-  assert.equal(c.rules.at(-1), "MATCH,PROXY");
+});
+
+test("the generated profile follows the INI rulesets in file order", () => {
+  const { rules, "rule-providers": providers } = read(uri("US"));
+  const ini = readFileSync(new URL("./config.ini", import.meta.url), "utf8");
+  const entries = ini.split(/\r?\n/).map(s => s.trim()).filter(s => s.startsWith("ruleset="));
+  const actual = rules.map(rule => {
+    if (rule.startsWith("MATCH,")) return "ruleset=" + rule.slice(6) + ",[]FINAL";
+    const [kind, value, target, ...options] = rule.split(",");
+    const source = kind === "RULE-SET" ? providers[value].url : "[]" + [kind, value, ...options].join(",");
+    return "ruleset=" + target + "," + source;
+  });
+  assert.deepEqual(actual, entries);
+  assert.equal(rules.at(-1), "MATCH,PROXY");
+  for (const [name, provider] of Object.entries(providers)) {
+    assert.ok(provider.url.startsWith("https://github.mirror.yanty.top/https://raw.githubusercontent.com/"));
+    assert.ok(provider.url.endsWith("/" + name + ".list"));
+    assert.equal(provider.path, "./ruleset/" + name + ".list");
+    assert.equal(rules.filter(rule => rule.startsWith("RULE-SET," + name + ",")).length, 1);
+  }
+});
+
+test("Play exceptions win conflicts and domestic domains precede the fallback", () => {
+  const { rules } = read(uri("US"));
+  const before = (first, second) => {
+    assert.ok(rules.includes(first) && rules.indexOf(first) < rules.indexOf(second), first + " before " + second);
+  };
+  before("DOMAIN,dl.google.com,PROXY", "RULE-SET,UnBan,DIRECT");
+  before("DOMAIN,dl.google.com,PROXY", "RULE-SET,GoogleCN,DIRECT");
+  before("RULE-SET,Google,PROXY", "RULE-SET,GoogleCN,DIRECT");
+  before("RULE-SET,Google,PROXY", "RULE-SET,ChinaDomain,DIRECT");
+  before("RULE-SET,BanProgramAD,REJECT", "RULE-SET,Google,PROXY");
+  before("DOMAIN-SUFFIX,gvt2.com,PROXY", "RULE-SET,BanEasyList,REJECT");
+  before("RULE-SET,GoogleCNProxyIP,PROXY", "RULE-SET,ChinaIp,DIRECT");
+  before("RULE-SET,Direct,DIRECT", "RULE-SET,ProxyGFWlist,PROXY");
+  before("RULE-SET,UnBan,DIRECT", "RULE-SET,BanAD,REJECT");
+  before("GEOSITE,bing@cn,DIRECT", "RULE-SET,Bing,PROXY");
+  before("DOMAIN-REGEX,^(www\\.)?google\\.cn$,DIRECT", "RULE-SET,Google,PROXY");
+  before("RULE-SET,Bing,PROXY", "RULE-SET,Microsoft,DIRECT");
+  before("RULE-SET,AI,PROXY", "RULE-SET,Microsoft,DIRECT");
+  before("RULE-SET,Proxy,PROXY", "RULE-SET,Apple,DIRECT");
+  before("RULE-SET,Proxy,PROXY", "RULE-SET,Microsoft,DIRECT");
+  before("RULE-SET,GameDownload,DIRECT", "RULE-SET,ProxyGFWlist,PROXY");
+  before("GEOSITE,category-game-platforms-download,DIRECT", "RULE-SET,ProxyGFWlist,PROXY");
+  before("RULE-SET,BilibiliHMT,DIRECT", "RULE-SET,ProxyGFWlist,PROXY");
+  before("RULE-SET,Microsoft,DIRECT", "RULE-SET,ProxyGFWlist,PROXY");
+  before("RULE-SET,ProxyGFWlist,PROXY", "RULE-SET,Scholar,DIRECT");
+  before("RULE-SET,Scholar,DIRECT", "GEOSITE,category-scholar-!cn,DIRECT");
+  before("GEOSITE,category-scholar-!cn,DIRECT", "GEOSITE,cn,DIRECT");
+  before("GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT");
+  before("GEOIP,CN,DIRECT", "MATCH,PROXY");
+});
+
+const listEntries = name => readFileSync(new URL("./" + name + ".list", import.meta.url), "utf8").trim().split(/\r?\n/);
+
+test("the two custom lists share a repository and have no duplicate entries", () => {
+  const providers = read(uri("US"))["rule-providers"];
+  assert.equal(providers.Direct.url, providers.Proxy.url.replace(/Proxy\.list$/, "Direct.list"));
+  for (const name of ["Direct", "Proxy"]) {
+    const entries = listEntries(name);
+    assert.equal(new Set(entries).size, entries.length);
+  }
+});
+
+test("international site patterns match only the intended entry points", () => {
+  const patterns = listEntries("Proxy").filter(line => line.startsWith("DOMAIN-REGEX,"))
+    .map(line => new RegExp(line.slice("DOMAIN-REGEX,".length)));
+  const hits = host => patterns.filter(pattern => pattern.test(host)).length;
+  for (const site of ["hp", "msn", "nvidia", "paypal", "xbox"]) {
+    for (const prefix of ["", "www."]) assert.equal(hits(prefix + site + ".com"), 1);
+    for (const host of ["support." + site + ".com", "www." + site + ".cn", site + ".com.example.org"]) {
+      assert.equal(hits(host), 0, host);
+    }
+  }
+  for (const host of ["apps.apple.com", "music.apple.com", "www-redirect.ext.hp.com"]) assert.equal(hits(host), 1);
+  for (const host of ["apple.com", "www.apple.com", "www8.hp.com", "wwwXmsn.com"]) assert.equal(hits(host), 0);
 });
 
 test("no empty groups or dangling references for atypical regions", () => {

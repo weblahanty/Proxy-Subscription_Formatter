@@ -1,0 +1,3 @@
+DOMAIN-REGEX,^(apps|music)\.apple\.com$
+DOMAIN-REGEX,^(www\.|www-redirect\.ext\.)?hp\.com$
+DOMAIN-REGEX,^(www\.)?(msn|nvidia|paypal|xbox)\.com$

@@ -53,7 +53,29 @@ Add an entry to [subscriptions.json](subscriptions.json) in your copy. Use an HT
 }
 ```
 
-The new URL is `https://worker.example.com/demo/<token>`. To change the generated groups or rule download URLs, edit [policy.js](policy.js). The Worker does not load [config.ini](config.ini) at runtime.
+The new URL is `https://worker.example.com/demo/<token>`.
+
+## Routing and groups
+
+Edit the `ruleset=` lines in [config.ini](config.ini) to change routing. Wrangler bundles this file with the Worker. After deployment, refresh the subscription on each device. Clash downloads the [ACL4SSR](https://github.com/ACL4SSR/ACL4SSR) lists and other remote lists separately. Use a Mihomo client with up-to-date GeoSite data for the China domain rule.
+
+The Worker reads rules from top to bottom. The first match wins. Blank lines separate blocks for readability. Place specific rules before broader lists that would also match.
+
+Clash downloads [Direct.list](Direct.list) and [Proxy.list](Proxy.list) from this repository. In a fork, update both URLs in `config.ini` to use your own lists. `DOMAIN-SUFFIX` covers a domain and all its subdomains. The anchored `DOMAIN-REGEX` patterns in the proxy list match only specific entry points, leaving other services on the same domain under their usual rules.
+
+For example, `cn.bing.com` connects directly while `bing.com` and `www.bing.com` use the proxy. The exit location, browser cookies and account region can still affect the destination.
+
+Google Play downloads use the proxy. Known Steam and Epic download hosts connect directly, while the Steam store and community use the proxy. Academic publishers can use a direct institutional connection. Google Scholar stays on the proxy.
+
+Append entries to the relevant block. Use HTTPS `.list` URLs with unique filenames or inline rules such as `ruleset=DIRECT,[]DOMAIN-SUFFIX,example.org`. Keep `ruleset=PROXY,[]FINAL` last. Unmatched domains are checked against the China domain list, then resolved for the GeoIP check before the final fallback.
+
+The Worker also reads these settings from the same file.
+
+- `emoji=` sets the displayed flag for a three-letter code or a list like `(CHN|TWN)`. Input recognition stays the same.
+- The `select` line under `custom_proxy_group=` orders automatic choices (`[]Auto`), regions and nodes (`.*`), and optional direct routing (`[]DIRECT`, main group only).
+- The `url-test` line names the automatic groups and sets the test URL. The three values in `300,5,100` are the interval in seconds, timeout in seconds and tolerance in milliseconds.
+
+[policy.js](policy.js) expands these templates for the regions and traffic rates in each subscription. Other Subconverter settings are ignored.
 
 ---
 
@@ -112,4 +134,26 @@ The new URL is `https://worker.example.com/demo/<token>`. To change the generate
 }
 ```
 
-新增订阅的链接为 `https://worker.example.com/demo/<token>`。如需调整分组或规则下载地址，请修改 [policy.js](policy.js)。Worker 运行时不会读取 [config.ini](config.ini)。
+新增订阅的链接为 `https://worker.example.com/demo/<token>`。
+
+### 分流与分组
+
+修改 [config.ini](config.ini) 中的 `ruleset=` 即可调整分流。Wrangler 会将此文件打包进 Worker。部署后，请在各设备上刷新订阅。Clash 会单独下载 [ACL4SSR](https://github.com/ACL4SSR/ACL4SSR) 等远程列表。国内域名规则需要支持 GeoSite 的 Mihomo 客户端，请保持域名库为最新版本。
+
+Worker 自上而下读取规则，第一条命中的规则生效。空行用于分隔规则块。若多条规则可能同时命中，请将更具体的规则放在通用列表之前。
+
+Clash 从本仓库下载 [Direct.list](Direct.list) 和 [Proxy.list](Proxy.list)。如果使用自己的分支仓库，请把 `config.ini` 中这两个地址改为自己的列表地址。`DOMAIN-SUFFIX` 匹配根域名及其全部子域名。代理列表中的 `DOMAIN-REGEX` 用 `^` 和 `$` 限定完整域名，只匹配指定入口，同一域名下的其他服务仍按原有规则分流。
+
+例如，`cn.bing.com` 直连，`bing.com` 和 `www.bing.com` 走代理。代理出口、浏览器 Cookie 和账号地区仍可能影响最终页面。
+
+Google Play 下载走代理。已识别的 Steam 和 Epic 下载服务器直连，Steam 商店和社区走代理。学术出版平台可通过学校或机构网络直连，Google 学术搜索仍走代理。
+
+在对应规则块末尾追加条目。可以使用文件名唯一的 HTTPS `.list` 地址，或形如 `ruleset=DIRECT,[]DOMAIN-SUFFIX,example.org` 的单条规则。将 `ruleset=PROXY,[]FINAL` 保留在最后。前面的规则没有命中时，先查国内域名库，再解析域名并按 IP 归属判断，最后才使用默认代理。
+
+同一文件还可以调整以下设置。
+
+- `emoji=` 指定三字码对应的显示旗帜，也可以用 `(CHN|TWN)` 同时指定多个地区。修改显示旗帜不影响原节点的地区识别。
+- `custom_proxy_group=` 中的 `select` 行决定自动选项（`[]Auto`）、地区与节点（`.*`）、直连（`[]DIRECT`，可选且仅限主组）的顺序。
+- `url-test` 行指定自动组名称和测速地址。`300,5,100` 依次表示每 300 秒测速一次、超时 5 秒、延迟容差 100 毫秒。
+
+[policy.js](policy.js) 根据每份订阅实际包含的地区和倍率展开模板。Worker 忽略其他 Subconverter 设置。
